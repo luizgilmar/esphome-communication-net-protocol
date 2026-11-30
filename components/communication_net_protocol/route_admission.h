@@ -79,6 +79,13 @@ class RouteAdmission {
     return gate_.clear_source_session(source_id, old_boot_id);
   }
 
+
+  template<size_t FenceCapacity, size_t FenceMaxSource>
+  size_t release_fenced_sessions(const VerifiedSessionFence<FenceCapacity, FenceMaxSource> &fence,
+                                 const char *source_id) {
+    return this->gate_.release_fenced_sessions(fence, source_id);
+  }
+
  private:
   bool matches_(const InboundCommandView &view) const {
     return local_device_ != nullptr && view.intent.device != nullptr &&

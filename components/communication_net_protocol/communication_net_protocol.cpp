@@ -152,12 +152,59 @@ void CommunicationNetProtocolComponent::publish_inbound_result_() {
   }
 }
 
+#ifdef USE_COMMUNICATION_NET_VERIFIED_SESSIONS
+bool CommunicationNetProtocolComponent::session_source_(const char *source) const {
+  if (source == nullptr) return false;
+  for (size_t i = 0; i < session_source_count_; ++i)
+    if (std::strcmp(session_sources_[i], source) == 0) return true;
+  return false;
+}
+NetStart CommunicationNetProtocolComponent::session_control_(const NetCommand &command, uint32_t now_ms, bool radio) {
+  const char *source = command.source_device_id.c_str();
+  if (!session_gate_ || !session_source_(source)) return NetStart::REJECTED;
+  SessionChallenge proof;
+  bool ready = false;
+  if (std::strcmp(command.name.c_str(), "challenge") == 0) {
+    const auto status = session_gate_->challenge(source, command.source_boot_id, now_ms, proof);
+    if (status == SessionChallengeResult::REJECTED) return NetStart::REJECTED;
+    ready = status == SessionChallengeResult::CURRENT;
+    if (ready) proof = {session_receiver_boot_, 0};
+  } else {
+    if (!decode_session_confirmation(command.name.c_str(), proof)) return NetStart::REJECTED;
+    uint64_t previous = 0;
+    const auto status = session_gate_->confirm(source, command.source_boot_id, proof, now_ms, previous);
+    if (status == SessionConfirmation::REJECTED) return NetStart::REJECTED;
+    const size_t released = route_admission_.release_fenced_sessions(*session_gate_, source);
+    ESP_LOGI(TAG, "Session confirmed source=%s transport=%s released=%u", source, radio ? "esp_now" : "mqtt", unsigned(released));
+    ready = true; proof = {session_receiver_boot_, 0};
+  }
+  uint8_t data[17]{};
+  if (!encode_session_reply(ready, proof, data, sizeof(data))) return NetStart::REJECTED;
+  NetResult result{};
+  result.transaction_id = command.transaction_id; result.status = NetStatus::SUCCEEDED;
+  result.execution.started = true;
+  result.remote_state.completeness = espnow_net_protocol::NetStateCompleteness::COMPLETE;
+  if (!result.remote_state.schema.assign(SESSION_SCHEMA) || !result.remote_state.data.assign(data, sizeof(data)))
+    return NetStart::REJECTED;
+  normal_->active_command_ = command; normal_->inbound_result_ = result;
+  normal_->radio_result_ready_ = radio; normal_->mqtt_result_ready_ = !radio;
+  return NetStart::STARTED;
+}
+#endif
+
 NetStart CommunicationNetProtocolComponent::start_normal_(
     const NetCommand &command, uint32_t now_ms, bool radio) {
   if (!this->inbound_routes_valid_) return NetStart::BUSY;
   CommandArguments arguments{};
   if (!command.valid() || !decode_command_arguments(command.payload.data(), command.payload.size(), arguments))
     return NetStart::INVALID_COMMAND;
+#ifdef USE_COMMUNICATION_NET_VERIFIED_SESSIONS
+  if (device_id_ != nullptr && std::strcmp(command.device_id.c_str(), device_id_) == 0 &&
+      is_session_resource(command.resource.c_str())) {
+    if (arguments.kind != ArgumentKind::NONE) return NetStart::INVALID_COMMAND;
+    return session_control_(command, now_ms, radio);
+  }
+#endif
 #ifdef USE_COMMUNICATION_NET_STATE_SNAPSHOT
   const bool snapshot_query = this->state_snapshot_.configured() &&
       this->device_id_ != nullptr &&
@@ -216,6 +263,13 @@ NetStart CommunicationNetProtocolComponent::start_normal_(
              static_cast<unsigned long long>(command.transaction_id),
              static_cast<unsigned>(result.status));
     return NetStart::STARTED;
+  }
+#endif
+#ifdef USE_COMMUNICATION_NET_VERIFIED_SESSIONS
+  if (session_source_(command.source_device_id.c_str()) &&
+      (!session_gate_ || !session_gate_->accepts(command.source_device_id.c_str(), command.source_boot_id))) {
+    ESP_LOGW(TAG, "Inbound session required source=%s transport=%s", command.source_device_id.c_str(), radio ? "esp_now" : "mqtt");
+    return NetStart::REJECTED;
   }
 #endif
   const InboundCommandView view{
@@ -340,7 +394,11 @@ NetStart CommunicationNetProtocolComponent::start_normal_(
     else this->normal_->mqtt_result_ready_ = true;
     return NetStart::STARTED;
   }
-  if (decision != InboundDecision::NEW_COMMAND) return NetStart::REJECTED;
+  if (decision != InboundDecision::NEW_COMMAND) {
+    ESP_LOGW(TAG, "Inbound admission rejected source=%s resource=%s command=%s decision=%u", command.source_device_id.c_str(),
+             command.resource.c_str(), command.name.c_str(), unsigned(decision));
+    return NetStart::REJECTED;
+  }
   DeclarativeInboundBinding *binding = declared_binding;
   if (binding == nullptr) {
     (void) this->route_admission_.complete(
@@ -611,6 +669,9 @@ void CommunicationNetProtocolComponent::finish_inbound_(NetResult result) {
          this->normal_->active_command_.name.c_str(), arguments.canonical, arguments.canonical_size}};
     (void) this->route_admission_.complete(
         view, {status, encoded.data.data(), encoded.data.size()});
+#ifdef USE_COMMUNICATION_NET_VERIFIED_SESSIONS
+    if (session_gate_) route_admission_.release_fenced_sessions(*session_gate_, view.source_id);
+#endif
   }
   this->normal_->inbound_active_ = false;
   this->normal_->active_binding_ = nullptr;
@@ -649,6 +710,9 @@ void CommunicationNetProtocolComponent::finish_interrupt_(NetResult result) {
          this->interrupt_command_.name.c_str(), arguments.canonical, arguments.canonical_size}};
     (void) this->route_admission_.complete(
         view, {status, encoded.data.data(), encoded.data.size()});
+#ifdef USE_COMMUNICATION_NET_VERIFIED_SESSIONS
+    if (session_gate_) route_admission_.release_fenced_sessions(*session_gate_, view.source_id);
+#endif
   }
   this->interrupt_active_ = false;
   this->interrupt_binding_ = nullptr;
@@ -814,7 +878,8 @@ void CommunicationNetProtocolComponent::publish_normal_result_() {
     const bool on = remote.data.size() >= 1 && remote.data.data()[0] == 1;
     if ((std::strcmp(remote.schema.c_str(), "state-fields/v1") == 0 ||
          std::strcmp(remote.schema.c_str(), "state-fields/v2") == 0 ||
-         std::strcmp(remote.schema.c_str(), "cover-motion/v1") == 0) &&
+         std::strcmp(remote.schema.c_str(), "cover-motion/v1") == 0 ||
+         std::strcmp(remote.schema.c_str(), "session/v1") == 0) &&
         remote.data.size() != 0) {
       static constexpr char DIGITS[] = "0123456789abcdef";
       size = std::snprintf(payload, sizeof(payload),

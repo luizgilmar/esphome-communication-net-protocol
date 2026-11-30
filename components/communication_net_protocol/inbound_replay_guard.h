@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include "verified_session_fence.h"
 
 namespace esphome {
 namespace communication_net_protocol {
@@ -16,6 +17,8 @@ enum class InboundDecision : uint8_t {
   FULL,
   RETIRED,
 };
+
+enum class FencedSessionRelease : uint8_t { RELEASED, NOT_FOUND, NOT_FENCED, PENDING };
 
 enum class InboundTerminalStatus : uint8_t { SUCCEEDED, REJECTED, FAILED };
 
@@ -179,6 +182,40 @@ class InboundReplayGuard {
       ++removed;
     }
     return removed;
+  }
+
+
+  // Opt-in only. Callers must fence BOTH MQTT and ESP-NOW before using this
+  // method; a boot that is current again cannot be released by an old proof.
+  template<size_t FenceCapacity, size_t FenceMaxSource>
+  FencedSessionRelease release_fenced_session(
+      const VerifiedSessionFence<FenceCapacity, FenceMaxSource> &fence,
+      const char *source_id, uint64_t old_boot_id) {
+    if (old_boot_id == 0 || !fence.has_current_session(source_id) || fence.accepts(source_id, old_boot_id))
+      return FencedSessionRelease::NOT_FENCED;
+    const size_t index = find_session_index_(source_id, old_boot_id);
+    if (index >= Capacity) return FencedSessionRelease::NOT_FOUND;
+    for (const auto &entry : entries_)
+      if (entry.occupied && entry.session_index == index && !entry.terminal)
+        return FencedSessionRelease::PENDING;
+    for (auto &entry : entries_)
+      if (entry.occupied && entry.session_index == index) entry = {};
+    sessions_[index] = {};
+    return FencedSessionRelease::RELEASED;
+  }
+
+
+  template<size_t FenceCapacity, size_t FenceMaxSource>
+  size_t release_fenced_sessions(const VerifiedSessionFence<FenceCapacity, FenceMaxSource> &fence,
+                                 const char *source_id) {
+    size_t released = 0;
+    if (source_id == nullptr) return 0;
+    for (size_t i = 0; i < Capacity; ++i) {
+      if (!sessions_[i].occupied || std::strcmp(sessions_[i].source_id, source_id) != 0) continue;
+      const uint64_t boot = sessions_[i].source_boot_id;
+      released += release_fenced_session(fence, source_id, boot) == FencedSessionRelease::RELEASED;
+    }
+    return released;
   }
 
  private:

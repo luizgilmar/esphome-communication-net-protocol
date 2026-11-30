@@ -43,6 +43,12 @@
 #endif
 #endif
 
+#ifdef USE_COMMUNICATION_NET_VERIFIED_SESSIONS
+#include <optional>
+#include <esp_random.h>
+#include "verified_session_codec.h"
+#endif
+
 namespace esphome {
 namespace communication_net_protocol {
 
@@ -121,7 +127,22 @@ class CommunicationNetProtocolComponent : public Component
     this->add_mqtt_inbound_source(source, reply_topic);
   }
 #endif
+#ifdef USE_COMMUNICATION_NET_VERIFIED_SESSIONS
+  void set_session_challenge_ttl(uint32_t ttl) { session_ttl_ = ttl; }
+  void add_session_source(const char *source) {
+    if (session_source_count_ >= 8 || source == nullptr) { inbound_routes_valid_ = false; return; }
+    session_sources_[session_source_count_++] = source;
+  }
+#endif
   void setup() override {
+#ifdef USE_COMMUNICATION_NET_VERIFIED_SESSIONS
+    uint64_t boot = (uint64_t(esp_random()) << 32) | esp_random();
+    if (boot == 0) boot = 1;
+    session_receiver_boot_ = boot;
+    session_gate_.emplace(boot, session_ttl_);
+    for (size_t i = 0; i < session_source_count_; ++i)
+      inbound_routes_valid_ &= session_gate_->add_source(session_sources_[i]);
+#endif
 #ifdef USE_COMMUNICATION_NET_STATE_SNAPSHOT
     this->state_snapshot_.setup();
 #endif
@@ -208,6 +229,16 @@ class CommunicationNetProtocolComponent : public Component
 #ifdef USE_COMMUNICATION_NET_INBOUND
   InboundRouteRegistry<COMMUNICATION_NET_INBOUND_CAPACITY> inbound_routes_{};
   bool inbound_routes_valid_{true};
+#ifdef USE_COMMUNICATION_NET_VERIFIED_SESSIONS
+  bool session_source_(const char *source) const;
+  espnow_net_protocol::NetCommandHandlerStartStatus session_control_(const espnow_net_protocol::NetCommand &command,
+      uint32_t now_ms, bool radio);
+  std::optional<VerifiedSessionFence<8>> session_gate_;
+  const char *session_sources_[8]{};
+  size_t session_source_count_{0};
+  uint32_t session_ttl_{10000};
+  uint64_t session_receiver_boot_{0};
+#endif
 #ifdef USE_COMMUNICATION_NET_ACTIVE_GATE
   RouteAdmission<8, COMMUNICATION_NET_INBOUND_CAPACITY> route_admission_{nullptr, inbound_routes_};
   const espnow_net_protocol::NetCommand *verified_command_{nullptr};

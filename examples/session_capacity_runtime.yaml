@@ -1,0 +1,25 @@
+# Pure memory reproduction on a bare ESP32dev. Not an installed-device profile.
+substitutions:
+  session_build_root: !env_var LOCALAPPDATA
+esphome:
+  name: session-capacity-test
+  build_path: ${session_build_root}/esphome-session-capacity-2026.9.1/build/session-capacity-test
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+logger:
+  level: INFO
+external_components:
+  - source:
+      type: local
+      path: ../tests
+    components: [session_capacity_test]
+  - source:
+      type: local
+      path: ../components
+    components: [communication_net_protocol]
+communication_net_protocol:
+  library_only: true
+session_capacity_test:
+  id: session_test

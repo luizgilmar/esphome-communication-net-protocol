@@ -26,7 +26,19 @@ def _validate_observer_peers(config):
             raise cv.Invalid("observer peers require encrypted ESP-NOW (lmk)")
     return config
 
-FINAL_VALIDATE_SCHEMA = _validate_observer_peers
+def _validate_session_peers(config):
+    _validate_observer_peers(config)
+    sessions = config.get("inbound", {}).get("verified_sessions")
+    if not sessions:
+        return config
+    radio = fv.full_config.get().get("espnow_net_protocol", {})
+    encrypted_sources = {p.get("application_source_id") for p in radio.get("peers", []) if "lmk" in p}
+    for source in sessions["sources"]:
+        if source not in encrypted_sources:
+            raise cv.Invalid("Verified session sources require an encrypted peer with matching application_source_id")
+    return config
+
+FINAL_VALIDATE_SCHEMA = _validate_session_peers
 
 def AUTO_LOAD(config):
     # Sharing command model headers must not pull actuator implementations into
@@ -332,6 +344,10 @@ INBOUND_BINDING_SCHEMA = automation.validate_automation({
 
 INBOUND_SCHEMA = cv.Schema({
     cv.Optional("normal_executions", default=1): cv.int_range(min=1, max=2),
+    cv.Optional("verified_sessions"): cv.Schema({
+        cv.Required("sources"): cv.All(cv.ensure_list(_topic_segment(63, "session source")), cv.Length(min=1, max=8)),
+        cv.Optional("challenge_timeout", default="10s"): cv.All(cv.positive_time_period_milliseconds, cv.Range(min=cv.TimePeriod(milliseconds=1), max=cv.TimePeriod(milliseconds=60000))),
+    }),
     cv.Required(CONF_BINDINGS): cv.All(
         cv.ensure_list(INBOUND_BINDING_SCHEMA), cv.Length(min=1, max=64)
     ),
@@ -403,6 +419,18 @@ STATE_SNAPSHOT_SCHEMA = cv.Schema({
 def _validate(config):
     esp_now = config.get(CONF_ESP_NOW)
     mqtt = config.get(CONF_MQTT)
+    sessions = config.get(CONF_INBOUND, {}).get("verified_sessions")
+    if sessions:
+        if not mqtt or not mqtt.get(CONF_EXECUTE_INBOUND) or not esp_now or not esp_now.get(CONF_EXECUTE_INBOUND):
+            raise cv.Invalid("Verified sessions require active MQTT and ESP-NOW inbound execution")
+        configured_sources = {item[CONF_SOURCE_ID] for item in mqtt[CONF_SOURCES]}
+        if CONF_SOURCE_ID in mqtt:
+            configured_sources.add(mqtt[CONF_SOURCE_ID])
+        if len(set(sessions["sources"])) != len(sessions["sources"]) or not set(sessions["sources"]) <= configured_sources:
+            raise cv.Invalid("Verified session sources must be unique configured MQTT sources")
+    for binding in config.get(CONF_INBOUND, {}).get(CONF_BINDINGS, []):
+        if binding[CONF_RESOURCE] == "protocol/session/v1":
+            raise cv.Invalid("protocol/session/v1 is reserved for session control")
     if mqtt:
         if (CONF_SOURCE_ID in mqtt) != (CONF_REPLY_TOPIC in mqtt):
             raise cv.Invalid("source_id and reply_topic must be configured together")
@@ -606,6 +634,12 @@ async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add(var.set_device_id(config[CONF_DEVICE_ID]))
+    sessions = config.get(CONF_INBOUND, {}).get("verified_sessions")
+    if sessions:
+        cg.add_define("USE_COMMUNICATION_NET_VERIFIED_SESSIONS")
+        cg.add(var.set_session_challenge_ttl(sessions["challenge_timeout"].total_milliseconds))
+        for source in sessions["sources"]:
+            cg.add(var.add_session_source(source))
     if CONF_STATE_SNAPSHOT in config:
         snapshot = config[CONF_STATE_SNAPSHOT]
         cg.add(var.configure_state_snapshot(snapshot[CONF_TOPIC], snapshot[CONF_QOS],

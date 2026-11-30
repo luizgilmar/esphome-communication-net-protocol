@@ -45,6 +45,9 @@ def validate_runtime(config):
         if dest["id"] in ids:
             raise cv.Invalid("Duplicate outbound destination")
         ids.add(dest["id"])
+        session = dest.get("session_registration")
+        if session and session["retry_max"].total_milliseconds < session["retry_min"].total_milliseconds:
+            raise cv.Invalid("Session retry_max must be at least retry_min")
         if dest["device_id"] in devices:
             raise cv.Invalid("Use one outbound destination per device_id")
         devices.add(dest["device_id"])
@@ -76,6 +79,13 @@ CONFIG_SCHEMA = cv.All(cv.Schema({
         cv.Required("device_id"): identity,
         cv.Required("policy"): identity,
         cv.Optional("espnow_peer"): identity,
+        cv.Optional("session_registration"): cv.Schema({
+            cv.Optional("timeout", default="3s"): cv.All(cv.positive_time_period_milliseconds, cv.Range(min=cv.TimePeriod(milliseconds=1), max=cv.TimePeriod(milliseconds=30000))),
+            cv.Optional("retry_min", default="2s"): cv.All(cv.positive_time_period_milliseconds, cv.Range(min=cv.TimePeriod(milliseconds=1000), max=cv.TimePeriod(milliseconds=60000))),
+            cv.Optional("retry_max", default="60s"): cv.All(cv.positive_time_period_milliseconds, cv.Range(min=cv.TimePeriod(milliseconds=1000), max=cv.TimePeriod(milliseconds=300000))),
+            cv.Optional("refresh", default="60s"): cv.All(cv.positive_time_period_milliseconds, cv.Range(min=cv.TimePeriod(milliseconds=10000), max=cv.TimePeriod(milliseconds=3600000))),
+            cv.Optional("startup_spread", default="3s"): cv.All(cv.positive_time_period_milliseconds, cv.Range(min=cv.TimePeriod(milliseconds=1), max=cv.TimePeriod(milliseconds=60000))),
+        }),
     })), cv.Length(min=1, max=16)),
 }).extend(cv.COMPONENT_SCHEMA), validate_runtime)
 
@@ -101,6 +111,8 @@ def validate_installation(config, installation):
         peer = peers.get(dest["espnow_peer"])
         if peer is None or peer.get("application_source_id") != dest["device_id"]:
             raise cv.Invalid("Outbound peer application_source_id must match destination device_id")
+        if "session_registration" in dest and "lmk" not in peer:
+            raise cv.Invalid("Session registration requires encrypted ESP-NOW peers")
     tx = installation.get("tx_ultimate", {})
     diagnostic = installation.get("state_query_client", {})
     if str(tx.get("espnow_net_protocol_id")) == radio_id or str(diagnostic.get("radio_id")) == radio_id:
@@ -134,3 +146,9 @@ async def to_code(config):
         cg.add(var.add_policy(policy["id"], values[0], values[1] if len(values) > 1 else 0))
     for dest in config["destinations"]:
         cg.add(var.add_destination(dest["id"], dest["device_id"], dest["policy"], dest.get("espnow_peer", "")))
+        if "session_registration" in dest:
+            session = dest["session_registration"]
+            cg.add_define("USE_COMMUNICATION_NET_SESSION_CLIENT")
+            cg.add(var.configure_session_registration(dest["id"], session["timeout"].total_milliseconds,
+                session["retry_min"].total_milliseconds, session["retry_max"].total_milliseconds,
+                session["refresh"].total_milliseconds, session["startup_spread"].total_milliseconds))

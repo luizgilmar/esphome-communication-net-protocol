@@ -65,6 +65,13 @@ template<size_t Capacity, size_t MaxSource = 63> class InboundCommandGate {
     return guard_.clear_source_session(source_id, old_boot_id);
   }
 
+
+  template<size_t FenceCapacity, size_t FenceMaxSource>
+  size_t release_fenced_sessions(const VerifiedSessionFence<FenceCapacity, FenceMaxSource> &fence,
+                                 const char *source_id) {
+    return this->guard_.release_fenced_sessions(fence, source_id);
+  }
+
  private:
   InboundReplayGuard<Capacity, MaxSource> guard_{};
 };
