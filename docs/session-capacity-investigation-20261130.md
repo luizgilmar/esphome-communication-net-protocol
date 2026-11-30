@@ -45,3 +45,41 @@ Perfis locais exclusivos de bancada: bancada-cc2/session-link-publisher.yaml (.2
 Validacao local desta integracao: 106 testes Python do protocolo e 228 testes selecionados do NSPanel passaram; geracao ESPHome 2026.9.1 dos dois perfis passou. Compilacao completa, 68 verificacoes C++ (65 no perfil sem radio) e comunicacao de duas placas ainda pendentes. O autoteste imprime somente START, falhas e END por padrao para evitar saturar UART e perturbar o enlace; verbose_results habilita detalhes se necessario.
 
 Proximas verificacoes: compilacao dos dois papeis; handshake MQTT, confirmacao por ESP-NOW apos troca de transporte, perda/reconexao MQTT, reinicios repetidos apenas do consumidor, receptor reiniciado e pedidos antigos. A transferencia real precisa demonstrar uma unica execucao por comando e nenhuma rajada. So depois preparar referencias Git fixas e perfis instalaveis. Sintoma do HUB instalado permanece investigado; a causa interna FULL ainda nao foi capturada diretamente.
+
+
+Compilacao completa dos dois perfis concluida pelo usuario: publisher config 0x9f21a882, 2026-11-30 11:43:37 -0300, RAM 95544 (52.9%), imagem 957427 bytes; consumer config 0xa0c959ef, 2026-11-30 11:48:28 -0300, RAM 122016 (67.5%), imagem 936819 bytes. Hashes factory/OTA em session-link-builds-20261130.json. tools/session-link.ps1 permite check/upload/logs com MAC e hash antes de upload, sem execucao automatica pelo agente. Execucao de enlace ainda pendente.
+
+
+## Primeira execucao do enlace
+
+Log consumidor session-consumer-20261130-120943.log: READY inicial transport=3 (ESP-NOW), END passed=68 total=68 model=PASS. Entre 12:09:47 e 12:10:25 apareceram 411 avisos somando mais de quatro mil eventos inbound MQTT descartados. O contador e do backend nativo e inclui eventos de controle, nao apenas mensagens de topico. Depois os descartes cessaram; consultas e renovacoes periodicas MQTT retornaram sucesso. Amostra passiva posterior de 12 segundos recebeu 12 mensagens nos topicos limitados a bancada, majoritariamente retained; nao explica o pico inicial. Causa ainda pendente, nao mascarada por aumento de fila.
+
+Captura anterior a reset manual: session-startup-watch-20261130-121512.log. Consumidor saiu, publicador permaneceu; consumidor nao voltou durante a janela. Usuario informa que desligar/religar recuperou. Sem atribuicao de causa de WiFi/boot ainda.
+
+Log serial session-consumer-20261130-122123.log apos ciclo de alimentacao: novo conjunto de transacoes, challenge 12:22:17.275, confirm 12:22:17.589, READY por MQTT 12:22:17.899; END passed=68 total=68 model=PASS 12:22:26.725. Renovacao READY por MQTT 12:23:18.052. Sem novos avisos Dropped nesse log e no log API seguinte session-consumer-20261130-122324.log. Isso confirma registro da nova inicializacao, mas ainda nao atuações de carga virtual, queda MQTT ou reinicios repetidos.
+
+Reutilizado o mesmo testar-direto.py, sem copiar o executor de testes: novo argumento --project aceita somente bancada.nspanel_direct v2 (padrao preservado) ou bancada.session_link v1, sempre com MAC e nome dos dois papeis. tools/testar-session-link.ps1 fixa este ultimo projeto e preserva logs em AppData. O teste manual usa somente cargas virtuais, confere ambas identidades antes de qualquer atuacao, nao grava nem reinicia placas e conserva a politica de parar em falha/inconclusivo sem repeticao automatica da atuacao. Execucao dessa etapa ainda pendente.
+
+
+## Enlace real de duas placas — 27 casos aprovados
+
+Log C:\Users\luizg\AppData\Local\esphome-session-link-test-2026.9.1\session-link-test-20261130-122653.log; SHA256 fde3a85a8a81bdc9cfd8b5bf2a7198ed05c9ccc52d983b96fea0f70e8faa4984. END passed=27 verdict=PASS. Atuacoes virtuais de iluminacao, brilho, cor, cover posicao/ciclo/stop externo, projecao sem polling, lease ESP-NOW e retorno MQTT passaram. No trecho: zero avisos Dropped inbound MQTT, zero rejeicoes de admissao/sessao, zero panic/stack overflow; 21 entradas de execucao do publicador com transacoes distintas, nenhuma repeticao registrada. Revalidacao READY transport=2 em t=25.474s e transport=3 em t=85.534s. O teste durou cerca de 120s.
+
+Ainda pendente ciclo de alimentacao do consumidor APOS atuacoes para verificar no receptor a liberacao de metadados da sessao encerrada; o primeiro ciclo anterior ao teste nao demonstrava essa liberacao, pois consultas nao ocupam a tabela de replay. Pico inicial de descartes e falha de retorno apos reset manual permanecem sem causa determinada; ausencia no teste atual nao prova resolucao. Nenhuma atualizacao instalada nem publicacao feita nesta verificacao.
+
+
+## Liberacao de sessao confirmada no receptor
+
+Log session-publisher-20261130-123111.log: 12:31:28.434 Session confirmed source=snapshot-link-consumer transport=mqtt released=1. Publicador permaneceu ligado; nova inicializacao do consumidor apresenta transacoes iniciadas por 5028300746192504439, diferente da anterior. Consultas de estado por MQTT continuam com sucesso. Liberacao de uma sessao antiga observada no enlace real apos atuacoes. Falta confirmar atuacao da nova sessao: teste existente ganhou --scope post-reboot (wrapper -AfterReboot), que verifica identidades, sincronizacao, dois toggles virtuais com estados opostos e retorno ao estado inicial. Sem upload, reset ou repeticao automatica de atuacao em falha. Escopo completo anterior segue padrao.
+
+
+## Atuacao apos renovacao real
+
+C:\Users\luizg\AppData\Local\esphome-session-link-test-2026.9.1\session-link-test-20261130-123838.log; SHA256 dffa1c955346ef571fb9cfa5e1b94d0fd985a075ba75d9834ada98cc76df6c47. END passed=4 verdict=PASS scope=post-reboot. Nova sessao confirmada anteriormente com released=1 executou dois toggles da carga virtual e retornou ao estado inicial. Duas entradas de execucao no publicador com transacoes distintas; nenhum evento MQTT descartado nesse trecho. Nenhum novo firmware ou atuacao de carga instalada feito pelo agente. Proxima verificacao limitada: publicador reiniciado com consumidor mantido ligado, seguido do mesmo teste curto.
+
+
+## Atuacao apos reinicio do receptor
+
+C:\Users\luizg\AppData\Local\esphome-session-link-test-2026.9.1\session-link-test-20261130-124730.log; SHA256 c4a96b974f9fbb2b5631e1bfd588a6b8e63d8c945f456efc45016b399a5583c9. END passed=4 verdict=PASS scope=post-reboot. Usuario informa ciclo de alimentacao somente do publicador com consumidor mantido ligado. Duas atuacoes distintas registradas, retorno ao estado inicial, zero eventos MQTT descartados e zero rejeicoes de admissao/sessao nesse trecho. Assim, atuacao apos ciclo de alimentacao de cada lado foi exercitada no enlace real.
+
+Esclarecimento posterior do usuario: no teste pelo botao RESET, COM4 desconectou e nao reconectou automaticamente; ao retirar/repor alimentacao funcionou corretamente. Registrar como observacao de USB/porta. A captura anterior tambem mostrou API do consumidor indisponivel na janela; nao concluir que a indisponibilidade de rede ficou explicada exclusivamente pela COM. Pico inicial de descartes continua sem causa determinada. Nenhuma alteracao de firmware especifica para esse sintoma foi introduzida.

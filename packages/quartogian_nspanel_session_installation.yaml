@@ -1,0 +1,9 @@
+# Quartogian profile: same operational bindings plus opt-in NSPanel session renewal.
+# Requires verified-session component revision 6914098 or a tested descendant.
+packages:
+  operational_profile: !include quartogian_nspanel_installation.yaml
+communication_net_protocol:
+  inbound:
+    verified_sessions:
+      sources: ['${nspanel_source_id}']
+      challenge_timeout: 10s

@@ -1,0 +1,10 @@
+{
+  "publisher": {
+    "factory": "e5a5226f095a1f396e4df49af46e494a9fecaa7bf63881595469f29854eff3a9",
+    "ota": "7b6c2d073b003c16e6041b0977f00a3257d0549d98d61a2ca54dcc9fb3defc67"
+  },
+  "consumer": {
+    "factory": "9854397e38db0ad4650f24b90b269b92a67ed3db759fdb6dc33f96705e9823bb",
+    "ota": "56a71c065641805fd219b2ef8f49918b7d80243554c4e3fc90aa947c63b39852"
+  }
+}
