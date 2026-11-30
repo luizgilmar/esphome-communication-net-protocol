@@ -83,3 +83,12 @@ C:\Users\luizg\AppData\Local\esphome-session-link-test-2026.9.1\session-link-tes
 C:\Users\luizg\AppData\Local\esphome-session-link-test-2026.9.1\session-link-test-20261130-124730.log; SHA256 c4a96b974f9fbb2b5631e1bfd588a6b8e63d8c945f456efc45016b399a5583c9. END passed=4 verdict=PASS scope=post-reboot. Usuario informa ciclo de alimentacao somente do publicador com consumidor mantido ligado. Duas atuacoes distintas registradas, retorno ao estado inicial, zero eventos MQTT descartados e zero rejeicoes de admissao/sessao nesse trecho. Assim, atuacao apos ciclo de alimentacao de cada lado foi exercitada no enlace real.
 
 Esclarecimento posterior do usuario: no teste pelo botao RESET, COM4 desconectou e nao reconectou automaticamente; ao retirar/repor alimentacao funcionou corretamente. Registrar como observacao de USB/porta. A captura anterior tambem mostrou API do consumidor indisponivel na janela; nao concluir que a indisponibilidade de rede ficou explicada exclusivamente pela COM. Pico inicial de descartes continua sem causa determinada. Nenhuma alteracao de firmware especifica para esse sintoma foi introduzida.
+
+
+## Compatibilidade Arduino/NeoPixelBus — correcao de compilacao
+
+Log de compilacao real do HUB recebido no anexo 6671fc40-52f0-4bd9-9dbb-f1e1a493b0d3. Pacote e969541 e componente 6914098 corretos; main.cpp falhou porque Arduino Print.h define HEX como 16 e a constante local HEX no verified_session_codec.h era expandida pelo preprocessador. Os alvos anteriores eram ESP-IDF sem esse include Arduino, por isso nao capturaram o conflito.
+
+Correcao limitada a renomear a constante local e sua referencia para hex_digits. Nenhuma alteracao de mensagem, sessao, binding, GPIO, calibracao ou biblioteca NeoPixelBus. Acrescentada translation unit tests/session_capacity_test/session_arduino_macro_compile.cpp, que define HEX=16 ANTES de incluir o header real e exige que a macro permaneça 16 depois. Ela sera compilada nos perfis de autoteste selecionados, sem acrescentar componente de teste ao HUB instalado.
+
+Verificacao C++ local: o header publicado antigo produziu os mesmos dois erros com macro HEX; o header corrigido passou com Clang -cc1 e headers padrao do SDK ESP32-S3. Verificacao de sintaxe/expansao, nao compilacao completa do firmware HUB nem execucao Xtensa. Geracao do autoteste passou e 106 testes Python passaram. Compilacao real do HUB com a nova referencia ainda pendente. Avisos legados de formato em cc2_radio_diag.h nao foram alterados nesta correcao.

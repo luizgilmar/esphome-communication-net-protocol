@@ -13,11 +13,11 @@ inline bool is_session_resource(const char *resource) {
 }
 inline bool encode_session_confirmation(const SessionChallenge &proof, char *out, size_t capacity) {
   if (out == nullptr || capacity < 42 || proof.receiver_boot_id == 0 || proof.challenge_id == 0) return false;
-  static constexpr char HEX[] = "0123456789abcdef";
+  static constexpr char hex_digits[] = "0123456789abcdef";
   std::memcpy(out, "confirm/", 8);
   const uint64_t values[]{proof.receiver_boot_id, proof.challenge_id};
   for (size_t part = 0; part < 2; ++part)
-    for (size_t n = 0; n < 16; ++n) out[8 + part * 17 + n] = HEX[(values[part] >> ((15 - n) * 4)) & 15];
+    for (size_t n = 0; n < 16; ++n) out[8 + part * 17 + n] = hex_digits[(values[part] >> ((15 - n) * 4)) & 15];
   out[24] = '/'; out[41] = '\0'; return true;
 }
 inline bool decode_session_confirmation(const char *action, SessionChallenge &out) {
