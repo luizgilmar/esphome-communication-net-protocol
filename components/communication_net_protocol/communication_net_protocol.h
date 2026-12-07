@@ -2,6 +2,12 @@
 
 #include "esphome/core/component.h"
 #include "mqtt_source_registry.h"
+#ifdef USE_COMMUNICATION_NET_STATE_PROVIDERS
+#ifndef USE_COMMUNICATION_NET_VERIFIED_SESSIONS
+#error "Generic state providers require verified sessions"
+#endif
+#include "state_provider_registry.h"
+#endif
 #ifdef USE_COVER_MOTION_PUBLISHER
 #include "cover_motion_publication.h"
 #endif
@@ -190,6 +196,14 @@ class CommunicationNetProtocolComponent : public Component
     }
     inbound_bindings_[inbound_binding_count_++] = binding;
   }
+#ifdef USE_COMMUNICATION_NET_STATE_PROVIDERS
+  void set_state_provider_limits(uint32_t node_ms,uint32_t peer_ms) {
+    inbound_routes_valid_ &= state_providers_.configure({node_ms,peer_ms});
+  }
+  void add_state_provider(const char *resource,StateSnapshotProvider *provider) {
+    inbound_routes_valid_ &= state_providers_.add(resource,provider);
+  }
+#endif
 #endif
 
 #ifdef USE_MQTT
@@ -229,6 +243,9 @@ class CommunicationNetProtocolComponent : public Component
 #ifdef USE_COMMUNICATION_NET_INBOUND
   InboundRouteRegistry<COMMUNICATION_NET_INBOUND_CAPACITY> inbound_routes_{};
   bool inbound_routes_valid_{true};
+#ifdef USE_COMMUNICATION_NET_STATE_PROVIDERS
+  StateProviderRegistry<4,8> state_providers_;
+#endif
 #ifdef USE_COMMUNICATION_NET_VERIFIED_SESSIONS
   bool session_source_(const char *source) const;
   espnow_net_protocol::NetCommandHandlerStartStatus session_control_(const espnow_net_protocol::NetCommand &command,

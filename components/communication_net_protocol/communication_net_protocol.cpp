@@ -272,6 +272,41 @@ NetStart CommunicationNetProtocolComponent::start_normal_(
     return NetStart::REJECTED;
   }
 #endif
+#ifdef USE_COMMUNICATION_NET_STATE_PROVIDERS
+  if (device_id_ != nullptr && std::strcmp(command.device_id.c_str(),device_id_)==0 &&
+      state_providers_.handles(command.resource.c_str())) {
+    size_t peer_slot=8;
+    for(size_t i=0;i<session_source_count_;++i)
+      if(std::strcmp(session_sources_[i],command.source_device_id.c_str())==0){peer_slot=i;break;}
+    const bool authorized=radio && session_gate_ && peer_slot<8 &&
+        session_gate_->accepts(command.source_device_id.c_str(),command.source_boot_id);
+    bool idle=true;
+    for(const auto &slot:normal_executions_)idle &= normal_available_(slot);
+#ifdef USE_COMMUNICATION_NET_INTERRUPTIBLE_INBOUND
+    idle &= !interrupt_active_ && !interrupt_radio_result_ready_ && !interrupt_mqtt_result_ready_;
+#endif
+    ProvidedState provided;
+    const auto status=state_providers_.query(command.resource.c_str(),command.name.c_str(),arguments.kind==ArgumentKind::NONE,
+                                            peer_slot,authorized,idle,now_ms,provided);
+    if(status==StateQueryResult::BUSY)return NetStart::BUSY;
+    if(status==StateQueryResult::UNAUTHORIZED || status==StateQueryResult::NOT_FOUND)return NetStart::REJECTED;
+    if(status==StateQueryResult::INVALID_REQUEST)return NetStart::INVALID_COMMAND;
+    NetResult result{};result.transaction_id=command.transaction_id;result.execution.started=true;
+    const bool written=status==StateQueryResult::READY && result.remote_state.schema.assign(provided.schema) &&
+        result.remote_state.data.assign(provided.data,provided.size);
+    if(written){result.status=NetStatus::SUCCEEDED;result.remote_state.completeness=espnow_net_protocol::NetStateCompleteness::COMPLETE;}
+    else {
+      result.status=NetStatus::FAILED;
+      result.error.code=status==StateQueryResult::UNAVAILABLE ? espnow_net_protocol::NetErrorCode::TARGET_UNAVAILABLE : espnow_net_protocol::NetErrorCode::PROTOCOL_ERROR;
+      result.error.message.assign("state provider unavailable or invalid");
+    }
+    normal_->active_command_=command;normal_->inbound_result_=result;
+    normal_->radio_result_ready_=true;normal_->mqtt_result_ready_=false;
+    ESP_LOGI(TAG,"Generic state query resource=%s tx=%llu result=%u",command.resource.c_str(),
+             (unsigned long long)command.transaction_id,unsigned(result.status));
+    return NetStart::STARTED;
+  }
+#endif
   const InboundCommandView view{
       command.source_device_id.c_str(), command.source_boot_id,
       command.transaction_id,

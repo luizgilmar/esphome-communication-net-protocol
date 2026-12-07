@@ -113,6 +113,7 @@ communication_ns = cg.esphome_ns.namespace("communication_net_protocol")
 CommunicationNetProtocolComponent = communication_ns.class_(
     "CommunicationNetProtocolComponent", cg.Component
 )
+StateSnapshotProvider = communication_ns.class_("StateSnapshotProvider")
 DeclarativeInboundBinding = communication_ns.class_(
     "DeclarativeInboundBinding", automation.Trigger.template(cg.uint16, cg.uint8, cg.uint8, cg.uint8)
 )
@@ -348,8 +349,11 @@ INBOUND_SCHEMA = cv.Schema({
         cv.Required("sources"): cv.All(cv.ensure_list(_topic_segment(63, "session source")), cv.Length(min=1, max=8)),
         cv.Optional("challenge_timeout", default="10s"): cv.All(cv.positive_time_period_milliseconds, cv.Range(min=cv.TimePeriod(milliseconds=1), max=cv.TimePeriod(milliseconds=60000))),
     }),
-    cv.Required(CONF_BINDINGS): cv.All(
-        cv.ensure_list(INBOUND_BINDING_SCHEMA), cv.Length(min=1, max=64)
+    # Normal actuator lists retain their 1..64 contract. The distinct empty
+    # alternative is admitted only for explicit state providers by _validate.
+    cv.Required(CONF_BINDINGS): cv.Any(
+        cv.All(cv.ensure_list(INBOUND_BINDING_SCHEMA), cv.Length(min=1, max=64)),
+        cv.All(cv.ensure_list(INBOUND_BINDING_SCHEMA), cv.Length(min=0, max=0)),
     ),
 })
 
@@ -420,6 +424,17 @@ def _validate(config):
     esp_now = config.get(CONF_ESP_NOW)
     mqtt = config.get(CONF_MQTT)
     sessions = config.get(CONF_INBOUND, {}).get("verified_sessions")
+    providers = config.get("state_providers", [])
+    if providers:
+        if not sessions or not esp_now or not esp_now.get(CONF_EXECUTE_INBOUND):
+            raise cv.Invalid("State providers require active encrypted radio and verified_sessions")
+        resources = [item["resource"] for item in providers]
+        if len(set(resources)) != len(resources):
+            raise cv.Invalid("State provider resources must be unique")
+        if any(binding[CONF_RESOURCE] in resources for binding in config[CONF_INBOUND][CONF_BINDINGS]):
+            raise cv.Invalid("State providers must not overlap actuator bindings")
+    elif CONF_INBOUND in config and not config[CONF_INBOUND][CONF_BINDINGS]:
+        raise cv.Invalid("Empty inbound bindings require explicit state_providers")
     if sessions:
         if not mqtt or not mqtt.get(CONF_EXECUTE_INBOUND) or not esp_now or not esp_now.get(CONF_EXECUTE_INBOUND):
             raise cv.Invalid("Verified sessions require active MQTT and ESP-NOW inbound execution")
@@ -574,6 +589,19 @@ def _validate(config):
     return config
 
 
+def _state_provider_resource(value):
+    value = cv.string_strict(value)
+    if (not value.startswith("state/") or not 6 < len(value) <= 63 or
+            value in ("state/snapshot", "state/observation/v1") or
+            any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_-." for c in value)):
+        raise cv.Invalid("Use a distinct state/ resource up to 63 ASCII characters")
+    return value
+
+STATE_PROVIDER_SCHEMA = cv.Schema({
+    cv.Required("resource"): _state_provider_resource,
+    cv.Required("provider_id"): cv.use_id(StateSnapshotProvider),
+})
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema({
         cv.GenerateID(): cv.declare_id(CommunicationNetProtocolComponent),
@@ -582,6 +610,11 @@ CONFIG_SCHEMA = cv.All(
         cv.Optional(CONF_ESP_NOW): ESPNOW_SCHEMA,
         cv.Optional(CONF_INBOUND): INBOUND_SCHEMA,
         cv.Optional(CONF_STATE_SNAPSHOT): STATE_SNAPSHOT_SCHEMA,
+        cv.Optional("state_providers", default=[]): cv.All(cv.ensure_list(STATE_PROVIDER_SCHEMA),cv.Length(max=4)),
+        cv.Optional("state_provider_limits",default={}): cv.Schema({
+            cv.Optional("node_interval",default="2s"): cv.All(cv.positive_time_period_milliseconds,cv.Range(min=cv.TimePeriod(milliseconds=100),max=cv.TimePeriod(seconds=60))),
+            cv.Optional("peer_interval",default="5s"): cv.All(cv.positive_time_period_milliseconds,cv.Range(min=cv.TimePeriod(milliseconds=100),max=cv.TimePeriod(seconds=60))),
+        }),
         cv.Optional("light_supplies", default=[]): cv.All(cv.ensure_list(LIGHT_SUPPLY_SCHEMA), cv.Length(max=8)),
         cv.Required(CONF_POLICIES): cv.All(
             cv.ensure_list(POLICY_SCHEMA), cv.Length(min=1, max=16)
@@ -624,7 +657,7 @@ async def to_code(config):
                 and esp_now[CONF_EXECUTE_INBOUND]):
             cg.add_define("USE_ESPNOW_NET_PROTOCOL_PARALLEL_INBOUND")
         cg.add_define("COMMUNICATION_NET_INBOUND_CAPACITY",
-                      len(config[CONF_INBOUND][CONF_BINDINGS]))
+                      max(1,len(config[CONF_INBOUND][CONF_BINDINGS])))
         if interruptible_inbound:
             cg.add_define("USE_COMMUNICATION_NET_INTERRUPTIBLE_INBOUND")
             cg.add_define("USE_ESPNOW_NET_PROTOCOL_INTERRUPTIBLE_INBOUND")
@@ -640,6 +673,12 @@ async def to_code(config):
         cg.add(var.set_session_challenge_ttl(sessions["challenge_timeout"].total_milliseconds))
         for source in sessions["sources"]:
             cg.add(var.add_session_source(source))
+    if config.get("state_providers"):
+        cg.add_define("USE_COMMUNICATION_NET_STATE_PROVIDERS")
+        limits=config["state_provider_limits"]
+        cg.add(var.set_state_provider_limits(limits["node_interval"].total_milliseconds,limits["peer_interval"].total_milliseconds))
+        for provider in config["state_providers"]:
+            cg.add(var.add_state_provider(provider["resource"],await cg.get_variable(provider["provider_id"])))
     if CONF_STATE_SNAPSHOT in config:
         snapshot = config[CONF_STATE_SNAPSHOT]
         cg.add(var.configure_state_snapshot(snapshot[CONF_TOPIC], snapshot[CONF_QOS],
