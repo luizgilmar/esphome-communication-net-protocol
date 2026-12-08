@@ -46,6 +46,7 @@ class StateObservationServer {
   }
 #endif
   bool configured() const { return radio_!=nullptr && count_!=0; }
+  bool pending() const {return configured() && scheduler_.pending();}
   // Caller has already checked the radio's configured peer/source binding.
   bool control(observation_net::PeerIndex peer, const observation_net::NetCommand &command,
                uint32_t now, LightStateSnapshot &snapshot, observation_net::NetResult &result) {

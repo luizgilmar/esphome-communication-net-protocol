@@ -1,7 +1,6 @@
 #pragma once
-#include <array>
-#include <cstddef>
-#include <cstdint>
+#include <stddef.h>
+#include <stdint.h>
 
 namespace esphome::communication_net_protocol {
 
@@ -50,6 +49,11 @@ template<size_t Peers, size_t Resources> class StateTrafficScheduler {
  public:
   struct Ticket { size_t peer{0}, resource{0}; uint64_t token{0}; };
   explicit StateTrafficScheduler(StateTrafficLimits limits) : limits_(limits) {}
+  bool pending() const {
+    if(inflight_)return true;
+    for(const auto &peer:peers_)if(peer.enabled)for(const auto &slot:peer.slots)if(slot.pending)return true;
+    return false;
+  }
   bool set_enabled(size_t peer, bool enabled) {
     if (peer >= Peers) return false;
     peers_[peer].enabled = enabled;
@@ -115,10 +119,10 @@ template<size_t Peers, size_t Resources> class StateTrafficScheduler {
     bool enabled{false}, sent{false}, waiting{false};
     uint32_t last{0}, failed_at{0}, delay{0}, backoff{0};
     size_t next_resource{0};
-    std::array<Slot, Resources> slots{};
+    Slot slots[Resources]{};
   };
   StateTrafficLimits limits_;
-  std::array<Peer, Peers> peers_{};
+  Peer peers_[Peers]{};
   Ticket active_{};
   uint64_t serial_{0};
   uint32_t node_last_{0};

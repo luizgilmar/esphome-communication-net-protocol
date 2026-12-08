@@ -90,6 +90,9 @@ class CommunicationNetProtocolComponent : public Component
 #ifdef USE_COMMUNICATION_NET_INTERRUPTIBLE_INBOUND
     if(interrupt_active_ || interrupt_radio_result_ready_ || interrupt_mqtt_result_ready_)return false;
 #endif
+#ifdef USE_COMMUNICATION_NET_STATE_OBSERVERS
+    if(state_observers_.pending())return false;
+#endif
     return true;
   }
 #endif
@@ -354,6 +357,30 @@ class CommunicationNetProtocolComponent : public Component
 #endif
 #ifdef USE_COMMUNICATION_NET_SHARED_BACKGROUND
   SharedBackgroundResults shared_background_{};
+  uint8_t shared_background_demand_() const {
+    uint8_t demand=0;
+    for(const auto &slot:normal_executions_) {
+#ifdef USE_COVER_MOTION_PUBLISHER
+      if(slot.radio_result_ready_ || slot.mqtt_result_ready_)demand|=REPLY_PENDING;
+      else if(!normal_available_(slot))demand|=OPERATIONAL_STATE_PENDING;
+#else
+      if(!normal_available_(slot))demand|=COMMAND_PENDING;
+#endif
+    }
+#ifdef USE_COMMUNICATION_NET_INTERRUPTIBLE_INBOUND
+    if(interrupt_active_ || interrupt_radio_result_ready_ || interrupt_mqtt_result_ready_)demand|=REPLY_PENDING;
+#endif
+#ifdef USE_COMMUNICATION_NET_STATE_OBSERVERS
+    if(state_observers_.pending())demand|=OPERATIONAL_STATE_PENDING;
+#endif
+    return demand;
+  }
+  // Refresh after every return from loop(), including MQTT admission/reply
+  // paths; a stale mask must neither allow weather nor manufacture a retry.
+  struct SharedDemandRefresh {
+    CommunicationNetProtocolComponent &owner;
+    ~SharedDemandRefresh() {owner.shared_background_.set_foreground(owner.shared_background_demand_());}
+  };
 #endif
 #ifdef USE_MQTT
   MqttWireTransport mqtt_wire_{};

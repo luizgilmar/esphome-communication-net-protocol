@@ -3,6 +3,7 @@
 #endif
 #include "../components/communication_net_protocol/background_result_dispatch.h"
 #include "../components/communication_net_protocol/background_result_channel.h"
+#include "../components/communication_net_protocol/state_traffic_scheduler.h"
 using namespace esphome::communication_net_protocol;
 static unsigned checks=0;
 #define CHECK(x) do {++checks;if(!(x))return __LINE__;} while(false)
@@ -59,6 +60,63 @@ int test_channel() {
   channel.poll(0);CHECK(channel.take(2,tx,ok) && tx==live && ok);
   return 0;
 }
+int test_operational_priority() {
+  using Priority=BackgroundResultDispatch<4,2,1>;
+  Priority priority({20,50});Priority::Ticket data,operational;uint64_t tx=0;bool ok=false;
+  CHECK(priority.set_foreground(0) && priority.begin(2,0,0,data));
+  CHECK(!priority.ready(1,0,1000)); // Never preempt a physically owned transmission.
+  CHECK(!priority.begin(1,0,1000,operational));
+  CHECK(priority.complete(data.transaction,true) && priority.take(2,tx,ok));
+  CHECK(priority.set_foreground(OPERATIONAL_STATE_PENDING));
+  CHECK(priority.ready(1,0,1) && priority.begin(1,0,1,operational)); // No inherited weather delay.
+  CHECK(priority.complete(operational.transaction,true) && priority.take(1,tx,ok));
+  CHECK(!priority.ready(2,1,1000)); // Pending operational state blocks weather even when quota elapsed.
+  CHECK(priority.set_foreground(COMMAND_PENDING));
+  CHECK(!priority.ready(1,0,1000) && !priority.ready(2,0,1000));
+  CHECK(priority.set_foreground(REPLY_PENDING));CHECK(!priority.ready(1,0,1000));
+  CHECK(!priority.set_foreground(128) && !priority.ready(1,0,1000));
+  CHECK(priority.set_foreground(0));
+  CHECK(!priority.ready(2,0,50) && priority.ready(2,0,51));
+  CHECK(priority.begin(2,0,51,data));
+  CHECK(priority.complete(data.transaction,true) && priority.take(2,tx,ok));
+  // Default dispatcher remains quota-bound for all owners unless explicitly opted in.
+  Dispatch legacy({20,50});Dispatch::Ticket ticket;
+  CHECK(legacy.set_foreground(0) && legacy.begin(2,0,0,ticket));
+  CHECK(legacy.complete(ticket.transaction,true) && legacy.take(2,tx,ok));
+  CHECK(!legacy.ready(1,0,1));
+
+  StateTrafficScheduler<4,2> scheduler({10,20,20,100,0});StateTrafficScheduler<4,2>::Ticket scheduled;
+  CHECK(!scheduler.pending() && scheduler.set_enabled(0,true));
+  CHECK(scheduler.mark_latest(0,0) && scheduler.pending());
+  CHECK(scheduler.take(1,true,scheduled) && scheduler.pending());
+  CHECK(scheduler.mark_latest(0,0));
+  CHECK(scheduler.complete(scheduled,true,2,0) && scheduler.pending());
+  CHECK(!scheduler.take(20,true,scheduled) && scheduler.take(21,true,scheduled));
+  CHECK(scheduler.set_enabled(0,false) && scheduler.pending()); // Wire still owned.
+  CHECK(scheduler.complete(scheduled,true,22,0) && !scheduler.pending());
+
+  BackgroundResultChannel<FakeBackend,FakeResult,size_t,4,2,1> channel;FakeBackend radio;FakeResult result;
+  StateTrafficScheduler<4,1> updates({10,20,20,100,0});StateTrafficScheduler<4,1>::Ticket update;
+  CHECK(channel.configure(&radio,20,50) && updates.set_enabled(0,true));
+  unsigned operations=0,weather=0;
+  for(uint32_t now=0;now<601;++now) {
+    if(now<500 && now%40==0)CHECK(updates.mark_latest(0,0));
+    channel.set_foreground(updates.pending()?OPERATIONAL_STATE_PENDING:0);
+    if(updates.take(now,true,update)) {
+      CHECK(channel.ready(1,0,now) && channel.start(1,0,result,now));
+      radio.active=false;radio.ready=true;radio.success=true;channel.poll(OPERATIONAL_STATE_PENDING);
+      CHECK(channel.take(1,tx,ok) && ok && updates.complete(update,true,now,0));++operations;
+    }
+    channel.set_foreground(updates.pending()?OPERATIONAL_STATE_PENDING:0);
+    if(channel.ready(2,0,now)) {
+      CHECK(now>=530 && channel.start(2,0,result,now));
+      radio.active=false;radio.ready=true;radio.success=true;channel.poll(0);
+      CHECK(channel.take(2,tx,ok) && ok);++weather;
+    }
+  }
+  CHECK(operations==13 && weather>0);
+  return 0;
+}
 int run_checks() {
   checks=0;Dispatch d({20,50});Dispatch::Ticket a,b;
   uint64_t tx=123;bool success=false;
@@ -108,6 +166,7 @@ int run_checks() {
   CHECK(wrap.begin(2,0,0x30,b));
   CHECK(wrap.complete(b.transaction,true) && wrap.take(2,tx,success));
   const int channel_line=test_channel();if(channel_line)return channel_line;
+  const int priority_line=test_operational_priority();if(priority_line)return priority_line;
   return 0;
 }
 #ifdef WEATHER_TEST_DLL
