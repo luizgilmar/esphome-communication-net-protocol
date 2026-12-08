@@ -6,7 +6,7 @@ namespace esphome::communication_net_protocol {
 // Main loop only. Sole consumer of the endpoint's background completion mailbox
 // whenever enabled. Producers never call the raw background methods directly.
 class SharedBackgroundResults : public BackgroundResultChannel<espnow_net_protocol::EspNowNetProtocolComponent,
-    espnow_net_protocol::NetResult,espnow_net_protocol::PeerIndex,16,2> {
+    espnow_net_protocol::NetResult,espnow_net_protocol::PeerIndex,espnow_net_protocol::PeerRegistry::CAPACITY,2> {
  public:
   static constexpr uint16_t OPERATIONAL_STATES=1,PROVIDED_STATES=2;
 };

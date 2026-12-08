@@ -71,6 +71,12 @@ class CommunicationNetProtocolComponent : public Component
 #endif
 {
  public:
+#ifdef USE_COMMUNICATION_NET_PROVIDER_CONTROLS
+  size_t state_source_slot(const char *source) const {
+    if(source)for(size_t i=0;i<session_source_count_;++i)if(std::strcmp(session_sources_[i],source)==0)return i;
+    return 8;
+  }
+#endif
 #ifdef USE_COMMUNICATION_NET_SHARED_BACKGROUND
   void configure_shared_background(espnow_net_protocol::EspNowNetProtocolComponent *radio,uint32_t node,uint32_t peer) {
     shared_background_.configure(radio,node,peer);
@@ -79,6 +85,13 @@ class CommunicationNetProtocolComponent : public Component
 #endif
   }
   SharedBackgroundResults *shared_background() {return &shared_background_;}
+  bool provided_state_background_idle() const {
+    for(const auto &slot:normal_executions_)if(!normal_available_(slot))return false;
+#ifdef USE_COMMUNICATION_NET_INTERRUPTIBLE_INBOUND
+    if(interrupt_active_ || interrupt_radio_result_ready_ || interrupt_mqtt_result_ready_)return false;
+#endif
+    return true;
+  }
 #endif
 #ifdef USE_COVER_MOTION_PUBLISHER
   void set_cover_motion_publisher(CoverMotionPublications *publisher) {
