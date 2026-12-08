@@ -2,6 +2,9 @@
 
 #include "esphome/core/component.h"
 #include "mqtt_source_registry.h"
+#ifdef USE_COMMUNICATION_NET_SHARED_BACKGROUND
+#include "shared_background_results.h"
+#endif
 #ifdef USE_COMMUNICATION_NET_STATE_PROVIDERS
 #ifndef USE_COMMUNICATION_NET_VERIFIED_SESSIONS
 #error "Generic state providers require verified sessions"
@@ -68,6 +71,15 @@ class CommunicationNetProtocolComponent : public Component
 #endif
 {
  public:
+#ifdef USE_COMMUNICATION_NET_SHARED_BACKGROUND
+  void configure_shared_background(espnow_net_protocol::EspNowNetProtocolComponent *radio,uint32_t node,uint32_t peer) {
+    shared_background_.configure(radio,node,peer);
+#ifdef USE_COMMUNICATION_NET_STATE_OBSERVERS
+    state_observers_.set_shared_background(&shared_background_);
+#endif
+  }
+  SharedBackgroundResults *shared_background() {return &shared_background_;}
+#endif
 #ifdef USE_COVER_MOTION_PUBLISHER
   void set_cover_motion_publisher(CoverMotionPublications *publisher) {
     cover_motion_=publisher;
@@ -326,6 +338,9 @@ class CommunicationNetProtocolComponent : public Component
 #endif
   DeclarativeInboundBinding *inbound_bindings_[COMMUNICATION_NET_INBOUND_CAPACITY]{};
   uint8_t inbound_binding_count_{0};
+#endif
+#ifdef USE_COMMUNICATION_NET_SHARED_BACKGROUND
+  SharedBackgroundResults shared_background_{};
 #endif
 #ifdef USE_MQTT
   MqttWireTransport mqtt_wire_{};

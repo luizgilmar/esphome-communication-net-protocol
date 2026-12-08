@@ -12,6 +12,9 @@
 #include <esp_random.h>
 #include <cstdio>
 #include <cstring>
+#ifdef USE_COMMUNICATION_NET_SHARED_BACKGROUND
+#include "shared_background_results.h"
+#endif
 
 namespace esphome::communication_net_protocol {
 namespace observation_net = esphome::espnow_net_protocol;
@@ -19,6 +22,9 @@ namespace observation_net = esphome::espnow_net_protocol;
 // A fresh challenge binds session changes; random boot IDs are never ordered.
 class StateObservationServer {
  public:
+#ifdef USE_COMMUNICATION_NET_SHARED_BACKGROUND
+  void set_shared_background(SharedBackgroundResults *value) {shared_background_=value;}
+#endif
   void configure(observation_net::EspNowNetProtocolComponent *radio, uint32_t validity,
                  uint32_t node_interval, uint32_t peer_interval) {
     radio_=radio; validity_=validity;
@@ -93,7 +99,15 @@ class StateObservationServer {
     apply_interests_();
 #endif
     uint64_t completed=0; bool success=false;
-    if(inflight_ && radio_->take_background_result_completion(completed,success)) {
+    bool completion=false;
+    if(inflight_) {
+#ifdef USE_COMMUNICATION_NET_SHARED_BACKGROUND
+      completion=shared_background_ && shared_background_->take(SharedBackgroundResults::OPERATIONAL_STATES,completed,success);
+#else
+      completion=radio_->take_background_result_completion(completed,success);
+#endif
+    }
+    if(completion) {
       scheduler_.complete(ticket_,success && completed==transaction_,now,esp_random());
       ESP_LOGI("state.observe","DELIVERY tx=%llu success=%u",(unsigned long long)transaction_,unsigned(success && completed==transaction_));
       inflight_=false;
@@ -126,15 +140,27 @@ class StateObservationServer {
 #ifdef USE_COVER_MOTION_PUBLISHER
     else if(motion_!=nullptr)written=motion_->write_motion(ticket_.resource-1,result_.remote_state);
 #endif
-    if(!written ||
-       !radio_->start_background_result(radio_->peer_index(peers_[ticket_.peer].name),result_)) {
+    bool sent=false;
+    if(written) {
+#ifdef USE_COMMUNICATION_NET_SHARED_BACKGROUND
+      sent=shared_background_ && shared_background_->start(SharedBackgroundResults::OPERATIONAL_STATES,
+          radio_->peer_index(peers_[ticket_.peer].name),result_,now);
+#else
+      sent=radio_->start_background_result(radio_->peer_index(peers_[ticket_.peer].name),result_);
+#endif
+    }
+    if(!sent) {
       scheduler_.complete(ticket_,false,now,esp_random()); return;
     }
+    transaction_=result_.transaction_id;
     inflight_=true;
     ESP_LOGI("state.observe","PUSH peer=%u generation=%u revision=%u tx=%llu",unsigned(ticket_.peer),
         unsigned(snapshot.generation()),unsigned(snapshot.revision()),(unsigned long long)transaction_);
   }
  private:
+#ifdef USE_COMMUNICATION_NET_SHARED_BACKGROUND
+  SharedBackgroundResults *shared_background_{nullptr};
+#endif
 #ifdef USE_COVER_MOTION_PUBLISHER
   static constexpr size_t STREAMS=9;
   CoverMotionPublications *motion_{nullptr};

@@ -1,0 +1,13 @@
+# Optional shared background result owner
+
+`shared_background: {node_interval: 2s, peer_interval: 5s}` opts one active inbound executor into a single completion owner. Disabled/absent by default. No installed profile was changed. The existing observer server uses the shared owner only under USE_COMMUNICATION_NET_SHARED_BACKGROUND; the old path remains for other profiles.
+
+BackgroundResultDispatch owns a shared BackgroundTrafficBudget and bounded producer completion slots. Tokens use one monotonic namespace with bit 63 set. One producer cannot consume another's completion or overwrite its own unread result. Failed admission consumes quota. Completion or confirmed loss of backend ownership releases the slot; elapsed time alone never does. A fake backend exercises admission failure, operational demand, stale completion and backend ownership loss. A successful transport result is not an application-level revision ACK.
+
+BackgroundResultChannel is backend-independent. SharedBackgroundResults instantiates it for the existing ESP-NOW endpoint, sixteen peer slots and two producers (operational states and provided states). No producer payload is retained/copied by this owner. The existing operational observer now obtains its transaction ID and completion through this channel when opted in. The second producer port is reserved; the weather queue, lease RPC and application ACK are not connected yet.
+
+The root executor reports its operational demand before the observer loop. Existing cover-motion behavior is preserved: during motion, state streams can progress between pending replies. This is not a proof of preemptible/background cancellation or a complete weather admission rule; the future weather producer must additionally defer while normal executions are active. Raw endpoint admission remains authoritative. The broker does not alter operational command dispatch, reserve airtime for cloud/weather, or perform multihop routing.
+
+Legacy `state_snapshot.push` directly owns the same mailbox and therefore cannot coexist with this opt-in; schema validation rejects that combination. The supported operational producer is `state_snapshot.observers`. Additional independent raw users of the endpoint are not authorized by this feature.
+
+Validation 2026-12-08: 5057 native checks with undefined-behavior traps and Arduino HIGH/LOW/HEX macros; 61 selected schema/session/snapshot compatibility checks. ESPHome 2026.9.1 generated the compile-only weather-shared-background-check.yaml with both shared owner and operational observers enabled. Full ESP32 compilation, radio coexistence, fairness under load, stack margin and application ACK remain pending. No hardware was flashed and no remote Git reference was published.

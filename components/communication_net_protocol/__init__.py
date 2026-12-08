@@ -425,6 +425,10 @@ def _validate(config):
     mqtt = config.get(CONF_MQTT)
     sessions = config.get(CONF_INBOUND, {}).get("verified_sessions")
     providers = config.get("state_providers", [])
+    if "shared_background" in config and (not esp_now or not esp_now.get(CONF_EXECUTE_INBOUND) or CONF_INBOUND not in config):
+        raise cv.Invalid("Shared background requires an active inbound radio executor")
+    if "shared_background" in config and CONF_PUSH in config.get(CONF_STATE_SNAPSHOT,{}):
+        raise cv.Invalid("Shared background cannot coexist with legacy direct snapshot push; use observers")
     if providers:
         if not sessions or not esp_now or not esp_now.get(CONF_EXECUTE_INBOUND):
             raise cv.Invalid("State providers require active encrypted radio and verified_sessions")
@@ -610,6 +614,10 @@ CONFIG_SCHEMA = cv.All(
         cv.Optional(CONF_ESP_NOW): ESPNOW_SCHEMA,
         cv.Optional(CONF_INBOUND): INBOUND_SCHEMA,
         cv.Optional(CONF_STATE_SNAPSHOT): STATE_SNAPSHOT_SCHEMA,
+        cv.Optional("shared_background"): cv.Schema({
+            cv.Optional("node_interval",default="2s"): cv.All(cv.positive_time_period_milliseconds,cv.Range(min=cv.TimePeriod(milliseconds=100),max=cv.TimePeriod(seconds=60))),
+            cv.Optional("peer_interval",default="5s"): cv.All(cv.positive_time_period_milliseconds,cv.Range(min=cv.TimePeriod(milliseconds=100),max=cv.TimePeriod(seconds=60))),
+        }),
         cv.Optional("state_providers", default=[]): cv.All(cv.ensure_list(STATE_PROVIDER_SCHEMA),cv.Length(max=4)),
         cv.Optional("state_provider_limits",default={}): cv.Schema({
             cv.Optional("node_interval",default="2s"): cv.All(cv.positive_time_period_milliseconds,cv.Range(min=cv.TimePeriod(milliseconds=100),max=cv.TimePeriod(seconds=60))),
@@ -639,6 +647,8 @@ async def to_code(config):
         return
     esp_now = config.get(CONF_ESP_NOW)
     mqtt_config = config.get(CONF_MQTT)
+    if "shared_background" in config:
+        cg.add_define("USE_COMMUNICATION_NET_SHARED_BACKGROUND")
     interruptible_inbound = any(
         binding[CONF_INTERRUPTIBLE] or binding[CONF_INTERRUPTS_ACTIVE]
         for binding in config.get(CONF_INBOUND, {}).get(CONF_BINDINGS, [])
@@ -782,6 +792,9 @@ async def to_code(config):
                                                      (cg.uint8, "green"), (cg.uint8, "blue")], binding)
     if esp_now and esp_now[CONF_OBSERVE_INBOUND]:
         protocol = await cg.get_variable(esp_now[CONF_ESPNOW_NET_PROTOCOL_ID])
+        if "shared_background" in config:
+            limits=config["shared_background"]
+            cg.add(var.configure_shared_background(protocol,limits["node_interval"].total_milliseconds,limits["peer_interval"].total_milliseconds))
         cg.add(protocol.set_observe_application_identity(True))
         cg.add(var.set_espnow_observation_source(protocol))
         if esp_now[CONF_EXECUTE_INBOUND]:

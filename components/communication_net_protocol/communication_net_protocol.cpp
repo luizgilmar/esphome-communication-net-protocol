@@ -1001,6 +1001,20 @@ void CommunicationNetProtocolComponent::publish_normal_result_() {
 #endif
 
 void CommunicationNetProtocolComponent::loop() {
+#ifdef USE_COMMUNICATION_NET_SHARED_BACKGROUND
+  uint8_t background_demand=0;
+  for(const auto &slot:normal_executions_) {
+#ifdef USE_COVER_MOTION_PUBLISHER
+    if(slot.radio_result_ready_ || slot.mqtt_result_ready_)background_demand|=REPLY_PENDING;
+#else
+    if(!normal_available_(slot))background_demand|=COMMAND_PENDING;
+#endif
+  }
+#ifdef USE_COMMUNICATION_NET_INTERRUPTIBLE_INBOUND
+  if(interrupt_active_ || interrupt_radio_result_ready_ || interrupt_mqtt_result_ready_)background_demand|=REPLY_PENDING;
+#endif
+  shared_background_.poll(background_demand);
+#endif
 #ifdef USE_COMMUNICATION_NET_STATE_SNAPSHOT
   this->state_snapshot_.loop(millis(), this->mqtt_wire_);
 #ifdef USE_COMMUNICATION_NET_STATE_OBSERVERS
