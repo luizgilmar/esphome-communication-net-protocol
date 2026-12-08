@@ -604,6 +604,7 @@ def _state_provider_resource(value):
 STATE_PROVIDER_SCHEMA = cv.Schema({
     cv.Required("resource"): _state_provider_resource,
     cv.Required("provider_id"): cv.use_id(StateSnapshotProvider),
+    cv.Optional("controls",default=False): cv.boolean,
 })
 
 CONFIG_SCHEMA = cv.All(
@@ -685,10 +686,12 @@ async def to_code(config):
             cg.add(var.add_session_source(source))
     if config.get("state_providers"):
         cg.add_define("USE_COMMUNICATION_NET_STATE_PROVIDERS")
+        if any(provider.get("controls",False) for provider in config["state_providers"]):
+            cg.add_define("USE_COMMUNICATION_NET_PROVIDER_CONTROLS")
         limits=config["state_provider_limits"]
         cg.add(var.set_state_provider_limits(limits["node_interval"].total_milliseconds,limits["peer_interval"].total_milliseconds))
         for provider in config["state_providers"]:
-            cg.add(var.add_state_provider(provider["resource"],await cg.get_variable(provider["provider_id"])))
+            cg.add(var.add_state_provider(provider["resource"],await cg.get_variable(provider["provider_id"]),provider.get("controls",False)))
     if CONF_STATE_SNAPSHOT in config:
         snapshot = config[CONF_STATE_SNAPSHOT]
         cg.add(var.configure_state_snapshot(snapshot[CONF_TOPIC], snapshot[CONF_QOS],

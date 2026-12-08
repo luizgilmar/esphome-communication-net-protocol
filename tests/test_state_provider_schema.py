@@ -40,3 +40,8 @@ def test_reserved_or_invalid_resource(schema,resource):
 def test_state_resource(schema):
     module,_=schema
     assert module._state_provider_resource('state/sample/v2')=='state/sample/v2'
+
+def test_controls_require_explicit_opt_in(schema):
+    module,_=schema
+    assert module.STATE_PROVIDER_SCHEMA({'resource':'state/sample/v2','provider_id':'sample'})['controls'] is False
+    assert module.STATE_PROVIDER_SCHEMA({'resource':'state/sample/v2','provider_id':'sample','controls':True})['controls'] is True

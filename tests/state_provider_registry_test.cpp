@@ -8,6 +8,14 @@ static unsigned checks=0;
 class Provider final:public StateSnapshotProvider {
  public:
   unsigned calls{0},mode{0};
+#ifdef USE_COMMUNICATION_NET_PROVIDER_CONTROLS
+  unsigned controls{0};StateControlContext context{};
+  bool control_state(const StateControlContext &value,const char *command,ProvidedState &out)override {
+    ++controls;context=value;
+    if(command[0]!='s')return false;
+    out.size=1;out.data[0]=99;return out.set_schema("control/v1");
+  }
+#endif
   bool read_state(uint32_t,ProvidedState &out)override{
     ++calls;if(mode==1)return false;
     out.size=mode==2?257:1;out.data[0]=42;
@@ -64,6 +72,25 @@ int run_checks(const uint8_t*,size_t){
     CHECK(q.query("state/a","get",true,0,true,false,i,out)==StateQueryResult::BUSY);
   }
   CHECK(a.calls==before);
+#ifdef USE_COMMUNICATION_NET_PROVIDER_CONTROLS
+  StateProviderRegistry<2,2> control({100,500});Provider c,d;
+  CHECK(control.add("state/controlled",&c,true) && control.add("state/read_only",&d));
+  CHECK(control.query("state/read_only","subscribe",true,0,true,true,0,out,7,1)==StateQueryResult::INVALID_REQUEST);
+  CHECK(control.query("state/controlled","subscribe",true,0,true,true,0,out,0,1)==StateQueryResult::INVALID_REQUEST);
+  CHECK(control.query("state/controlled","subscribe",true,0,true,true,0,out,7,0)==StateQueryResult::INVALID_REQUEST);
+  CHECK(control.query("state/controlled","subscribe",false,0,true,true,0,out,7,1)==StateQueryResult::INVALID_REQUEST);
+  CHECK(control.query("state/controlled","subscribe",true,0,true,false,0,out,7,1)==StateQueryResult::BUSY);
+  char invalid_command[48];for(auto &ch:invalid_command)ch='s';
+  CHECK(control.query("state/controlled",invalid_command,true,0,true,true,0,out,7,1)==StateQueryResult::INVALID_REQUEST);
+  for(unsigned i=0;i<3000;++i)CHECK(control.query("state/controlled","subscribe",true,0,false,true,i,out,7,1)==StateQueryResult::UNAUTHORIZED);
+  CHECK(c.controls==0 && d.controls==0);
+  CHECK(control.query("state/controlled","subscribe",true,0,true,true,0,out,7,13)==StateQueryResult::READY);
+  CHECK(c.controls==1 && c.context.peer==0 && c.context.session==7 && c.context.sequence==13 && c.context.now==0 && out.data[0]==99);
+  CHECK(control.query("state/controlled","subscribe",true,0,true,true,499,out,7,14)==StateQueryResult::BUSY && c.controls==1);
+  CHECK(control.query("state/controlled","subscribe",true,0,true,true,500,out,7,14)==StateQueryResult::READY && c.controls==2);
+  CHECK(control.query("state/controlled","other",true,0,true,true,1000,out,7,15)==StateQueryResult::INVALID_REQUEST);
+  CHECK(control.query("state/controlled","get",true,0,true,true,1500,out)==StateQueryResult::READY && c.calls==1);
+#endif
   return 0;
 }
 #ifdef WEATHER_TEST_DLL

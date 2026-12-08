@@ -212,8 +212,8 @@ class CommunicationNetProtocolComponent : public Component
   void set_state_provider_limits(uint32_t node_ms,uint32_t peer_ms) {
     inbound_routes_valid_ &= state_providers_.configure({node_ms,peer_ms});
   }
-  void add_state_provider(const char *resource,StateSnapshotProvider *provider) {
-    inbound_routes_valid_ &= state_providers_.add(resource,provider);
+  void add_state_provider(const char *resource,StateSnapshotProvider *provider,bool controls=false) {
+    inbound_routes_valid_ &= state_providers_.add(resource,provider,controls);
   }
 #endif
 #endif

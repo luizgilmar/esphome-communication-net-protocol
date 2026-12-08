@@ -287,7 +287,7 @@ NetStart CommunicationNetProtocolComponent::start_normal_(
 #endif
     ProvidedState provided;
     const auto status=state_providers_.query(command.resource.c_str(),command.name.c_str(),arguments.kind==ArgumentKind::NONE,
-                                            peer_slot,authorized,idle,now_ms,provided);
+                                            peer_slot,authorized,idle,now_ms,provided,command.source_boot_id,command.transaction_id);
     if(status==StateQueryResult::BUSY)return NetStart::BUSY;
     if(status==StateQueryResult::UNAUTHORIZED || status==StateQueryResult::NOT_FOUND)return NetStart::REJECTED;
     if(status==StateQueryResult::INVALID_REQUEST)return NetStart::INVALID_COMMAND;
