@@ -1,7 +1,6 @@
 #pragma once
-#include <array>
-#include <cstddef>
-#include <cstdint>
+#include <stddef.h>
+#include <stdint.h>
 
 namespace esphome::communication_net_protocol {
 
@@ -75,6 +74,6 @@ template<size_t Peers> class StateSubscriptionRegistry {
     uint32_t renewed_at{0};
   };
   uint32_t validity_ms_;
-  std::array<Entry, Peers> peers_{};
+  Entry peers_[Peers]{};
 };
 }  // namespace esphome::communication_net_protocol
