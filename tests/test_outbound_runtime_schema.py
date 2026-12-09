@@ -60,3 +60,38 @@ def test_incompatible_installation_rejected(mutation, match):
 def test_invalid_topic_rejected(value):
     with pytest.raises(cv.Invalid):
         runtime.topic(value)
+
+
+def granted_configuration():
+    config=configuration()
+    config['policies'].append(dict(id='radio',transports=['esp_now']))
+    config['destinations'][0]['session_registration']={}
+    config['state_policy_grants']=[dict(destination='hub',resource='state/sample/v2',policy='radio')]
+    return config
+
+
+def test_state_policy_grant_preserves_auto_destination():
+    config=granted_configuration()
+    assert runtime.validate_runtime(config) is config
+    assert config['destinations'][0]['policy']=='auto'
+    current=installation();current['espnow_net_protocol']['peers'][0]['lmk']='test-only'
+    assert runtime.validate_installation(config,current) is config
+    del current['espnow_net_protocol']['peers'][0]['lmk']
+    with pytest.raises(cv.Invalid):runtime.validate_installation(config,current)
+
+
+@pytest.mark.parametrize('case',['unknown_destination','unknown_policy','auto_policy','no_peer','no_session','duplicate'])
+def test_invalid_state_policy_grant_rejected(case):
+    config=granted_configuration();grant=config['state_policy_grants'][0];dest=config['destinations'][0]
+    if case=='unknown_destination':grant['destination']='other'
+    elif case=='unknown_policy':grant['policy']='other'
+    elif case=='auto_policy':grant['policy']='auto'
+    elif case=='no_peer':del dest['espnow_peer']
+    elif case=='no_session':del dest['session_registration']
+    elif case=='duplicate':config['state_policy_grants']*=2
+    with pytest.raises(cv.Invalid):runtime.validate_runtime(config)
+
+
+@pytest.mark.parametrize('resource',['relay/1','state/','state/*','state/a b','state/a#','state/'+'x'*58])
+def test_state_policy_resource_is_exact_and_bounded(resource):
+    with pytest.raises(cv.Invalid):runtime.state_resource(resource)

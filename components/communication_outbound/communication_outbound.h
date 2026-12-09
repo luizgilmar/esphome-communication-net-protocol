@@ -41,6 +41,11 @@ class OutboundRuntime : public Component, public CommandSubmissionPort, public S
     if (second != 0) ok = policy.add_transport(static_cast<CommunicationTransport>(second)) && ok;
     config_ok_ = ok && service_.add_policy(id, policy) && config_ok_;
   }
+#ifdef USE_COMMUNICATION_NET_STATE_POLICY_GRANTS
+  void allow_state_policy(const char *destination,const char *resource,const char *policy) {
+    config_ok_=service_.allow_state_policy(destination,resource,policy) && config_ok_;
+  }
+#endif
   void add_destination(const char *id, const char *device, const char *policy, const char *peer) {
     if (destination_count_ >= 16) { config_ok_ = false; return; }
     const bool ok = service_.add_destination(id, device, policy) && destinations_.add_destination(device);

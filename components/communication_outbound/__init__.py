@@ -19,6 +19,13 @@ def identity(value):
     return value
 
 
+def state_resource(value):
+    value=cv.string_strict(value)
+    if not re.fullmatch(r"state/[A-Za-z0-9_/.-]{1,57}",value):
+        raise cv.Invalid("Use an exact bounded state/ resource")
+    return value
+
+
 def topic(value):
     value = cv.string_strict(value)
     if not value or len(value.encode("utf-8")) > 160 or any(c in value for c in "+#") or any(ord(c) < 32 for c in value):
@@ -56,6 +63,15 @@ def validate_runtime(config):
             raise cv.Invalid("Unknown outbound policy")
         if "esp_now" in policy["transports"] and "espnow_peer" not in dest:
             raise cv.Invalid("ESP-NOW destination requires espnow_peer")
+    grants=config.get('state_policy_grants',[])
+    seen=set()
+    for grant in grants:
+        dest=next((d for d in config['destinations'] if d['id']==grant['destination']),None)
+        policy=policies.get(grant['policy'],{})
+        key=(grant['destination'],grant['resource'])
+        if key in seen or not dest or 'espnow_peer' not in dest or 'session_registration' not in dest or 'esp_now' not in policies[dest['policy']]['transports'] or policy.get('transports')!=['esp_now']:
+            raise cv.Invalid('State policy grants require unique destination/resource, encrypted session route and ESP-NOW-only policy')
+        seen.add(key)
     return config
 
 
@@ -74,6 +90,11 @@ CONFIG_SCHEMA = cv.All(cv.Schema({
         cv.Required("id"): cv.All(identity, cv.Length(max=31)),
         cv.Required("transports"): cv.All(cv.ensure_list(cv.one_of("mqtt", "esp_now")), cv.Length(min=1, max=2)),
     })), cv.Length(min=1, max=16)),
+    cv.Optional("state_policy_grants",default=[]): cv.All(cv.ensure_list(cv.Schema({
+        cv.Required("destination"): identity,
+        cv.Required("resource"): state_resource,
+        cv.Required("policy"): cv.All(identity,cv.Length(max=31)),
+    })),cv.Length(max=4)),
     cv.Required("destinations"): cv.All(cv.ensure_list(cv.Schema({
         cv.Required("id"): identity,
         cv.Required("device_id"): identity,
@@ -106,7 +127,7 @@ def validate_installation(config, installation):
         raise cv.Invalid("MQTT command_prefix must not end with a slash")
     policies = {p["id"]: p for p in config["policies"]}
     for dest in config["destinations"]:
-        if "esp_now" not in policies[dest["policy"]]["transports"]:
+        if "esp_now" not in policies[dest["policy"]]["transports"] and not any(g["destination"]==dest["id"] for g in config.get("state_policy_grants",[])):
             continue
         peer = peers.get(dest["espnow_peer"])
         if peer is None or peer.get("application_source_id") != dest["device_id"]:
@@ -152,3 +173,8 @@ async def to_code(config):
             cg.add(var.configure_session_registration(dest["id"], session["timeout"].total_milliseconds,
                 session["retry_min"].total_milliseconds, session["retry_max"].total_milliseconds,
                 session["refresh"].total_milliseconds, session["startup_spread"].total_milliseconds))
+
+    if config['state_policy_grants']:
+        cg.add_define('USE_COMMUNICATION_NET_STATE_POLICY_GRANTS')
+        for grant in config['state_policy_grants']:
+            cg.add(var.allow_state_policy(grant['destination'],grant['resource'],grant['policy']))

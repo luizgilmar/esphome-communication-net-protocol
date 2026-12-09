@@ -1,6 +1,9 @@
 #pragma once
 
 #include <limits>
+#ifdef USE_COMMUNICATION_NET_STATE_POLICY_GRANTS
+#include "outbound_state_policy_grants.h"
+#endif
 #include "command_arguments.h"
 #include "outbound_communication_transaction_runner.h"
 
@@ -69,6 +72,13 @@ class CommandSubmissionService : public CommandSubmissionPort {
     ++destination_count_;
     return true;
   }
+#ifdef USE_COMMUNICATION_NET_STATE_POLICY_GRANTS
+  bool allow_state_policy(const char *destination,const char *resource,const char *policy) {
+    const auto *route=destination_(destination);const auto *selected=policy_(policy);
+    if(!route || !selected || selected->transport_count()!=1 || selected->transport_at(0)!=CommunicationTransport::ESP_NOW)return false;
+    return state_policy_grants_.add(destination,resource,policy);
+  }
+#endif
   bool add_observer(SubmissionObserver *observer) {
     if (observer == nullptr || observer_count_ == 4) return false;
     for (size_t i = 0; i < observer_count_; ++i) if (observers_[i] == observer) return false;
@@ -89,7 +99,7 @@ class CommandSubmissionService : public CommandSubmissionPort {
         std::strcmp(draft.target.resource.c_str(), "state/snapshot") != 0 &&
         std::strcmp(draft.target.resource.c_str(), "state/observation/v1") != 0 &&
         !(std::strncmp(draft.target.resource.c_str(), "state/cover/", 12) == 0 &&
-          std::strcmp(draft.command.name.c_str(), "get") == 0 && arguments.kind == ArgumentKind::NONE))
+          std::strcmp(draft.command.name.c_str(), "get") == 0 && arguments.kind == ArgumentKind::NONE) && !declared_state_policy_(draft))
       return {SubmissionStatus::INVALID, 0};
     const char *policy_id = draft.observation_policy.empty() ? destination->policy.c_str() : draft.observation_policy.c_str();
     const auto *policy = policy_(policy_id);
@@ -165,6 +175,13 @@ class CommandSubmissionService : public CommandSubmissionPort {
     for (size_t i = 0; i < destination_count_; ++i) if (std::strcmp(destinations_[i].id.c_str(), id) == 0) return &destinations_[i];
     return nullptr;
   }
+  bool declared_state_policy_(const CommandDraft &draft) const {
+#ifdef USE_COMMUNICATION_NET_STATE_POLICY_GRANTS
+    return state_policy_grants_.allows(draft.destination.c_str(),draft.target.resource.c_str(),draft.observation_policy.c_str());
+#else
+    (void)draft;return false;
+#endif
+  }
   static bool same_target_(const CommandTarget &a, const CommandTarget &b) {
     return std::strcmp(a.device_id.c_str(), b.device_id.c_str()) == 0 &&
            std::strcmp(a.resource.c_str(), b.resource.c_str()) == 0;
@@ -190,6 +207,9 @@ class CommandSubmissionService : public CommandSubmissionPort {
   void notify_(const SubmissionContext &context, const CommandResult &result, bool terminal) {
     for (size_t i = 0; i < observer_count_; ++i) observers_[i]->on_submission_result(context, result, terminal);
   }
+#ifdef USE_COMMUNICATION_NET_STATE_POLICY_GRANTS
+  StatePolicyGrants state_policy_grants_;
+#endif
   Lane lanes_[3];
   PolicyEntry policies_[16];
   DestinationEntry destinations_[16];
