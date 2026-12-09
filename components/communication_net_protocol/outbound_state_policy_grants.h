@@ -25,7 +25,8 @@ class StatePolicyGrants {
   static bool letter_(char c){return (c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-';}
   static bool name_(const char *v,size_t max){if(!v||!*v)return false;size_t n=0;for(;*v;++v)if(++n>max||!letter_(*v))return false;return true;}
   static bool resource_(const char *v){
-    if(!v)return false;const char *prefix="state/";
+    if(!v)return false;
+    const char *prefix="state/";
     for(size_t i=0;i<6;++i)if(!v[i]||v[i]!=prefix[i])return false;
     size_t n=6;if(!v[n])return false;
     for(;v[n];++n)if(n>=63 || !(letter_(v[n])||v[n]=='/'||v[n]=='.'))return false;

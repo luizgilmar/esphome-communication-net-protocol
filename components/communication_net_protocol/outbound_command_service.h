@@ -75,7 +75,7 @@ class CommandSubmissionService : public CommandSubmissionPort {
 #ifdef USE_COMMUNICATION_NET_STATE_POLICY_GRANTS
   bool allow_state_policy(const char *destination,const char *resource,const char *policy) {
     const auto *route=destination_(destination);const auto *selected=policy_(policy);
-    if(!route || !selected || selected->transport_count()!=1 || selected->transport_at(0)!=CommunicationTransport::ESP_NOW)return false;
+    if(!route || !selected || selected->policy.transport_count()!=1 || selected->policy.transport_at(0)!=CommunicationTransport::ESP_NOW)return false;
     return state_policy_grants_.add(destination,resource,policy);
   }
 #endif
